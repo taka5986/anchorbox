@@ -59,6 +59,11 @@ sysctl -w net.ipv6.conf.all.disable_ipv6=1 || true
 sysctl -w net.ipv6.conf.default.disable_ipv6=1 || true
 sysctl -w net.ipv6.conf.lo.disable_ipv6=1 || true
 mkdir -p /etc/anchorbox /usr/local/lib/anchorbox /etc/apt/apt.conf.d /etc/sysctl.d
+cat > /etc/sysctl.d/99-anchorbox.conf <<'SYSEOF'
+net.ipv6.conf.all.disable_ipv6=1
+net.ipv6.conf.default.disable_ipv6=1
+net.ipv6.conf.lo.disable_ipv6=1
+SYSEOF
 
 if [ "$PROXY_SCHEME" = http ]; then
   cat > /etc/apt/apt.conf.d/99anchorbox-proxy <<'APTEOF'
@@ -67,72 +72,134 @@ Acquire::https::Proxy "http://__PH__:__PP__/";
 APTEOF
 fi
 
-if ! command -v iptables >/dev/null 2>&1; then
-  echo "anchorbox: iptables is not installed; packet filter not applied" >&2
-  exit 0
-fi
+# Put the anchorbox jump first, even if a previous boot left it further down.
+anchorbox_jump() {
+  _cmd=$1
+  _chain=$2
+  _target=$3
+  _i=0
+  while [ "$_i" -lt 8 ]; do
+    if "$_cmd" -D "$_chain" -j "$_target" >/dev/null 2>&1; then
+      _i=$((_i + 1))
+    else
+      break
+    fi
+  done
+  "$_cmd" -I "$_chain" 1 -j "$_target"
+}
 
-if iptables -nL ANCHORBOX >/dev/null 2>&1; then
-  iptables -F ANCHORBOX
-else
-  iptables -N ANCHORBOX
-fi
-iptables -A ANCHORBOX -o lo -j ACCEPT
-if ! iptables -A ANCHORBOX -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT; then
-  if ! iptables -A ANCHORBOX -m state --state ESTABLISHED,RELATED -j ACCEPT; then
-    iptables -A ANCHORBOX -p tcp --sport 22 -j ACCEPT
-    echo "anchorbox: conntrack unavailable; SSH replies allowed by source port" >&2
-  fi
-fi
-iptables -A ANCHORBOX -d "$PROXY_HOST" -p tcp --dport "$PROXY_PORT" -j ACCEPT
-iptables -A ANCHORBOX -d "$LIMA_GATEWAY" -p udp --dport 67 -j ACCEPT
-iptables -A ANCHORBOX -d 255.255.255.255 -p udp --dport 67 -j ACCEPT
-iptables -A ANCHORBOX -j DROP
-if ! iptables -C OUTPUT -j ANCHORBOX >/dev/null 2>&1; then
-  iptables -I OUTPUT 1 -j ANCHORBOX
-fi
-iptables -P OUTPUT DROP
-
-if iptables -nL ANCHORBOX_IN >/dev/null 2>&1; then
-  iptables -F ANCHORBOX_IN
-else
-  iptables -N ANCHORBOX_IN
-fi
-iptables -A ANCHORBOX_IN -i lo -j ACCEPT
-if ! iptables -A ANCHORBOX_IN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT; then
-  iptables -A ANCHORBOX_IN -m state --state ESTABLISHED,RELATED -j ACCEPT || true
-fi
-iptables -A ANCHORBOX_IN -p tcp --dport 22 -j ACCEPT
-iptables -A ANCHORBOX_IN -p udp --dport 68 -j ACCEPT
-iptables -A ANCHORBOX_IN -j DROP
-if ! iptables -C INPUT -j ANCHORBOX_IN >/dev/null 2>&1; then
-  iptables -I INPUT 1 -j ANCHORBOX_IN
-fi
-iptables -P INPUT DROP
-
-if command -v ip6tables >/dev/null 2>&1; then
-  if ip6tables -nL ANCHORBOX6 >/dev/null 2>&1; then
-    ip6tables -F ANCHORBOX6
+apply_iptables() {
+  if iptables -nL ANCHORBOX >/dev/null 2>&1; then
+    iptables -F ANCHORBOX
   else
-    ip6tables -N ANCHORBOX6
+    iptables -N ANCHORBOX
   fi
-  ip6tables -A ANCHORBOX6 -o lo -j ACCEPT
-  ip6tables -A ANCHORBOX6 -j DROP
-  if ! ip6tables -C OUTPUT -j ANCHORBOX6 >/dev/null 2>&1; then
-    ip6tables -I OUTPUT 1 -j ANCHORBOX6
+  iptables -A ANCHORBOX -o lo -j ACCEPT
+  # ESTABLISHED only. RELATED would honor conntrack helpers (for example FTP)
+  # and could accept a flow that never passed the proxy rule.
+  if ! iptables -A ANCHORBOX -m conntrack --ctstate ESTABLISHED -j ACCEPT; then
+    if ! iptables -A ANCHORBOX -m state --state ESTABLISHED -j ACCEPT; then
+      iptables -A ANCHORBOX -p tcp --sport 22 -j ACCEPT
+      echo "anchorbox: conntrack unavailable; SSH replies allowed by source port" >&2
+    fi
   fi
-  ip6tables -P OUTPUT DROP || true
-  if ip6tables -nL ANCHORBOX6_IN >/dev/null 2>&1; then
-    ip6tables -F ANCHORBOX6_IN
+  iptables -A ANCHORBOX -d "$PROXY_HOST" -p tcp --dport "$PROXY_PORT" -j ACCEPT
+  iptables -A ANCHORBOX -d "$LIMA_GATEWAY" -p udp --dport 67 -j ACCEPT
+  iptables -A ANCHORBOX -d 255.255.255.255 -p udp --dport 67 -j ACCEPT
+  iptables -A ANCHORBOX -j DROP
+  anchorbox_jump iptables OUTPUT ANCHORBOX
+  iptables -P OUTPUT DROP
+
+  if iptables -nL ANCHORBOX_IN >/dev/null 2>&1; then
+    iptables -F ANCHORBOX_IN
   else
-    ip6tables -N ANCHORBOX6_IN
+    iptables -N ANCHORBOX_IN
   fi
-  ip6tables -A ANCHORBOX6_IN -i lo -j ACCEPT
-  ip6tables -A ANCHORBOX6_IN -j DROP
-  if ! ip6tables -C INPUT -j ANCHORBOX6_IN >/dev/null 2>&1; then
-    ip6tables -I INPUT 1 -j ANCHORBOX6_IN
+  iptables -A ANCHORBOX_IN -i lo -j ACCEPT
+  if ! iptables -A ANCHORBOX_IN -m conntrack --ctstate ESTABLISHED -j ACCEPT; then
+    iptables -A ANCHORBOX_IN -m state --state ESTABLISHED -j ACCEPT || true
   fi
-  ip6tables -P INPUT DROP || true
+  iptables -A ANCHORBOX_IN -p tcp --dport 22 -j ACCEPT
+  iptables -A ANCHORBOX_IN -p udp --dport 68 -j ACCEPT
+  iptables -A ANCHORBOX_IN -j DROP
+  anchorbox_jump iptables INPUT ANCHORBOX_IN
+  iptables -P INPUT DROP
+
+  if command -v ip6tables >/dev/null 2>&1; then
+    if ip6tables -nL ANCHORBOX6 >/dev/null 2>&1; then
+      ip6tables -F ANCHORBOX6
+    else
+      ip6tables -N ANCHORBOX6
+    fi
+    ip6tables -A ANCHORBOX6 -o lo -j ACCEPT
+    ip6tables -A ANCHORBOX6 -j DROP
+    anchorbox_jump ip6tables OUTPUT ANCHORBOX6
+    ip6tables -P OUTPUT DROP || true
+    if ip6tables -nL ANCHORBOX6_IN >/dev/null 2>&1; then
+      ip6tables -F ANCHORBOX6_IN
+    else
+      ip6tables -N ANCHORBOX6_IN
+    fi
+    ip6tables -A ANCHORBOX6_IN -i lo -j ACCEPT
+    ip6tables -A ANCHORBOX6_IN -j DROP
+    anchorbox_jump ip6tables INPUT ANCHORBOX6_IN
+    ip6tables -P INPUT DROP || true
+  fi
+}
+
+# Used only when iptables is absent. Same policy: no UDP/53, no IPv6, no
+# Lima slirp DNS (192.168.5.3 or the gateway). Redsocks is not running yet.
+apply_nft_boot() {
+  command -v nft >/dev/null 2>&1 || return 1
+  cat > /etc/anchorbox/nftables.boot.conf <<'NFTEOF'
+table inet anchorbox
+delete table inet anchorbox
+table inet anchorbox {
+  chain output {
+    type filter hook output priority 0; policy drop;
+    meta nfproto ipv6 drop
+    oif "lo" accept
+    ct state established accept
+    ip daddr __GW__ udp dport 67 accept
+    ip daddr 255.255.255.255 udp dport 67 accept
+    ip daddr __PH__ tcp dport __PP__ accept
+  }
+  chain input {
+    type filter hook input priority 0; policy drop;
+    meta nfproto ipv6 drop
+    iif "lo" accept
+    ct state established accept
+    tcp dport 22 accept
+    udp dport 68 accept
+  }
+  chain forward {
+    type filter hook forward priority 0; policy drop;
+  }
+}
+NFTEOF
+  nft -f /etc/anchorbox/nftables.boot.conf
+}
+
+take_links_down() {
+  echo "anchorbox: no iptables or nft; taking non-loopback interfaces down so traffic cannot leave" >&2
+  if [ -d /sys/class/net ]; then
+    for _n in /sys/class/net/*; do
+      _name=${_n##*/}
+      if [ "$_name" = lo ]; then
+        continue
+      fi
+      ip link set "$_name" down 2>/dev/null || true
+    done
+  fi
+  exit 1
+}
+
+if command -v iptables >/dev/null 2>&1; then
+  apply_iptables
+elif apply_nft_boot; then
+  echo "anchorbox: iptables is missing; applied the nftables boot policy" >&2
+else
+  take_links_down
 fi
 
 # Drop any previous redirect. nftables owns the redirect when it is installed;

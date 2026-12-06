@@ -50,19 +50,21 @@ delete table inet anchorbox
 table inet anchorbox {
   chain output {
     type filter hook output priority 0; policy drop;
-    ct state established,related accept
-    oif "lo" accept
     meta nfproto ipv6 drop
+    oif "lo" accept
+    ct state established accept
     ip daddr $LIMA_GATEWAY udp dport 67 accept
     ip daddr 255.255.255.255 udp dport 67 accept
     ip daddr $PROXY_HOST tcp dport $PROXY_PORT accept
+    # Lima slirp DNS (usually 192.168.5.3) and the host resolver are not listed.
+    # UDP/53 and TCP/53 fall through to the drop policy.
   }
 
   chain input {
     type filter hook input priority 0; policy drop;
-    ct state established,related accept
-    iif "lo" accept
     meta nfproto ipv6 drop
+    iif "lo" accept
+    ct state established accept
     tcp dport 22 accept
     udp dport 68 accept
   }

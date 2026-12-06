@@ -132,11 +132,13 @@ ab_gateway_install() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --bin)
-        binsrc="${2:-}"
+        [[ $# -ge 2 ]] || ab_die "gateway install --bin needs a path"
+        binsrc="$2"
         shift 2
         ;;
       --config)
-        cfgsrc="${2:-}"
+        [[ $# -ge 2 ]] || ab_die "gateway install --config needs a path"
+        cfgsrc="$2"
         shift 2
         ;;
       --args)
@@ -199,6 +201,18 @@ ab_gateway_require() {
   [[ -d "$(ab_gateway_dir "$name")" ]] || ab_die "gateway '$name' is not installed"
 }
 
+ab_gateway_require_bin() {
+  local name="$1" dir bin
+  dir="$(ab_gateway_dir "$name")"
+  bin=""
+  if [[ -f "$dir/gateway.env" ]]; then
+    bin=$(sed -n 's/^BINARY=//p' "$dir/gateway.env" | head -n 1)
+  fi
+  if [[ -z "$bin" || ! -x "$dir/bin/$bin" ]]; then
+    ab_die "gateway binary missing at $dir/bin/${bin:-<unset>}. Reinstall with: anchorbox gateway install $name --bin <file> --config <file>"
+  fi
+}
+
 ab_gateway_uninstall() {
   local name="" yes=0 dest
   while [[ $# -gt 0 ]]; do
@@ -232,6 +246,7 @@ ab_gateway_start() {
   local name="${1:-}"
   [[ -n "$name" ]] || ab_die "usage: anchorbox gateway start <name>"
   ab_gateway_require "$name"
+  ab_gateway_require_bin "$name"
   ab_gateway_launchctl bootstrap "$name"
 }
 
@@ -246,6 +261,7 @@ ab_gateway_restart() {
   local name="${1:-}"
   [[ -n "$name" ]] || ab_die "usage: anchorbox gateway restart <name>"
   ab_gateway_require "$name"
+  ab_gateway_require_bin "$name"
   if ! ab_is_darwin; then
     ab_die "gateway restart uses launchctl and only works on macOS"
   fi

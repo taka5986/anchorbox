@@ -115,7 +115,7 @@ In both modes the packet filter is the guarantee. See [docs/architecture.md](doc
 - the firewall is default-drop and names only the configured proxy
 - `resolv.conf` points at `127.0.0.1`
 - a direct TCP connection to `DIRECT_PROBE_IP` fails
-- a direct DNS query fails, and a query through the local stub succeeds
+- a direct DNS query fails, a query to Lima's slirp DNS fails, and a query through the local stub succeeds
 - the address returned by `IP_ECHO_URL` equals `EXPECTED_EXIT_IP` when you set it
 
 Stop the gateway and run `anchorbox check <profile> --expect-offline` to see the outage case: direct access still blocked, exit unreachable. The command does not stop the gateway for you, because another profile may be using it.
@@ -256,7 +256,7 @@ anchorbox gateway logs default
 - 防火墙默认丢弃，并且只放行配置的那个代理
 - `resolv.conf` 只指向 `127.0.0.1`
 - 到 `DIRECT_PROBE_IP` 的直接 TCP 失败
-- 直接的 DNS 查询失败，经本地 DNS 桩的查询成功
+- 直接的 DNS 查询失败，到 Lima slirp DNS 的查询失败，经本地 DNS 桩的查询成功
 - 设置了 `EXPECTED_EXIT_IP` 时，`IP_ECHO_URL` 返回的地址必须和它一致
 
 先停掉网关，再运行 `anchorbox check <配置名> --expect-offline`，用来确认断网时的行为：直连仍然被拦，出口地址拿不到。这个命令不会替你停网关，因为别的配置档可能还在用它。

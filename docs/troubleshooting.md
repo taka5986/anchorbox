@@ -1,5 +1,9 @@
 # Troubleshooting
 
+## The first boot has no network and the log says interfaces were taken down
+
+The cloud image has neither iptables nor nftables, so the early-boot script refused to leave the slirp NIC up. Use an image that ships iptables (the Ubuntu 24.04 cloud image does) or install those tools into the image before first boot. There is no later apt step that can fetch them until a filter exists, and apt is not allowed to fetch them directly.
+
 ## The VM has no network
 
 That is the fail-closed state when the proxy is down, or when the guest cannot reach it.

@@ -115,7 +115,7 @@ Environment=ANCHORBOX_I_AM_THE_GUEST=1
 ExecStart=${LIB}/firewall.sh
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=network-pre.target
 EOF
   cat >/etc/systemd/system/anchorbox-dns.service <<EOF
 [Unit]
@@ -140,7 +140,8 @@ EOF
   cat >/etc/systemd/system/anchorbox-resolv.service <<EOF
 [Unit]
 Description=Pin resolv.conf at the anchorbox DNS stub
-After=systemd-networkd.service NetworkManager.service
+DefaultDependencies=no
+After=systemd-networkd.service NetworkManager.service network-pre.target
 Before=network-online.target
 
 [Service]
@@ -149,8 +150,43 @@ RemainAfterExit=yes
 ExecStart=${LIB}/pin-resolv.sh
 
 [Install]
+WantedBy=network-online.target multi-user.target
+EOF
+  cat >/etc/systemd/system/anchorbox-resolv.path <<EOF
+[Unit]
+Description=Re-pin resolv.conf if DHCP or resolved rewrites it
+
+[Path]
+PathChanged=/etc/resolv.conf
+Unit=anchorbox-resolv.service
+
+[Install]
 WantedBy=multi-user.target
 EOF
+}
+
+# Stop DHCP, cloud-init, and systemd-resolved from pointing DNS or NTP off-box.
+pin_dns_sources() {
+  mkdir -p /etc/systemd/networkd.conf.d /etc/cloud/cloud.cfg.d
+  cat >/etc/systemd/networkd.conf.d/anchorbox.conf <<'EOF'
+[DHCP]
+UseDNS=false
+UseNTP=false
+EOF
+  cat >/etc/cloud/cloud.cfg.d/99-anchorbox-dns.cfg <<'EOF'
+# anchorbox owns /etc/resolv.conf. Do not restore the slirp resolver.
+manage_resolv_conf: false
+EOF
+  if [[ -d /etc/dhcp ]]; then
+    if [[ ! -f /etc/dhcp/dhclient.conf ]] || ! grep -q 'anchorbox: do not take DNS from DHCP' /etc/dhcp/dhclient.conf; then
+      printf '%s\n' '# anchorbox: do not take DNS from DHCP' 'supersede domain-name-servers 127.0.0.1;' >>/etc/dhcp/dhclient.conf
+    fi
+  fi
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl mask systemd-resolved.service systemd-resolved.socket >/dev/null 2>&1 || true
+    systemctl stop systemd-resolved.service systemd-resolved.socket >/dev/null 2>&1 || true
+    systemctl reload systemd-networkd >/dev/null 2>&1 || true
+  fi
 }
 
 maybe_apt() {
@@ -165,7 +201,7 @@ maybe_apt() {
     printf 'anchorbox: apt-get update failed; continuing with packages already in the image\n' >&2
     return 0
   fi
-  apt-get install -y nftables iptables curl dnsutils ca-certificates python3 iproute2 procps ||
+  apt-get install -y nftables iptables curl dnsutils ca-certificates python3 iproute2 procps e2fsprogs ||
     printf 'anchorbox: some packages failed to install\n' >&2
   if [[ -n "${LOCALE:-}" ]]; then
     apt-get install -y locales || true
@@ -181,9 +217,8 @@ start_dns() {
     return 1
   fi
   if command -v systemctl >/dev/null 2>&1; then
-    systemctl mask --now systemd-resolved >/dev/null 2>&1 || true
     systemctl daemon-reload || true
-    systemctl enable anchorbox-dns.service anchorbox-resolv.service >/dev/null 2>&1 || true
+    systemctl enable anchorbox-dns.service anchorbox-resolv.service anchorbox-resolv.path >/dev/null 2>&1 || true
     systemctl restart anchorbox-dns.service || {
       printf 'anchorbox: systemd did not start the DNS stub; starting it directly\n' >&2
       ANCHORBOX_I_AM_THE_GUEST=1 LISTEN_HOST=127.0.0.1 LISTEN_PORT=53 \
@@ -281,13 +316,14 @@ configure_user() {
 }
 
 write_proxy_env
+pin_dns_sources
 export ANCHORBOX_I_AM_THE_GUEST=1
 "$LIB/firewall.sh"
 maybe_apt
 install_units
 if command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload || true
-  systemctl enable anchorbox-firewall.service >/dev/null 2>&1 || true
+  systemctl enable anchorbox-firewall.service anchorbox-resolv.service anchorbox-resolv.path >/dev/null 2>&1 || true
 fi
 start_dns
 configure_redsocks

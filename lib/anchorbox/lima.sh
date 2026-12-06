@@ -132,10 +132,14 @@ ab_cmd_destroy() {
   ab_require_limactl
   name="$(ab_cfg INSTANCE_NAME)"
   disk="$(ab_cfg DATA_DISK_NAME)"
-  ab_info "stopping $name"
-  ab_limactl --tty=false stop "$name" || true
-  ab_info "deleting instance $name"
-  ab_limactl --tty=false delete --force "$name"
+  if ab_instance_exists "$name"; then
+    ab_info "stopping $name"
+    ab_limactl --tty=false stop "$name" || ab_warn "stop $name failed"
+    ab_info "deleting instance $name"
+    ab_limactl --tty=false delete --force "$name" || ab_warn "delete $name failed"
+  else
+    ab_info "instance $name is already gone"
+  fi
   if [[ "$delete_disk" == 1 ]]; then
     ab_info "deleting data disk $disk"
     ab_limactl --tty=false disk delete "$disk" || true

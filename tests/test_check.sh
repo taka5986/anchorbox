@@ -109,5 +109,8 @@ sample=$(printf '%s\n' "FAIL exit_ip unreachable" "PASS direct_tcp blocked" "PAS
 assert_ok ab_check_conclusion "$sample"
 sample=$(printf '%s\n' "FAIL firewall missing" "PASS direct_tcp blocked")
 assert_fail ab_check_conclusion "$sample"
+sample=$(printf '%s\n' "FAIL lima_dns_slirp replied" "PASS direct_tcp blocked" "PASS exit_ip got=203.0.113.10")
+assert_fail ab_check_conclusion "$sample"
+assert_contains "$out" "PASS lima_dns_slirp blocked"
 
 printf 'ok check\n'

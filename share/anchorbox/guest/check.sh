@@ -34,6 +34,42 @@ ab_guest_dns_query() {
   timeout 4 dig +time=2 +tries=1 +short @"$server" example.com A 2>/dev/null | grep -q .
 }
 
+# TCP to host:port must fail. The pinned proxy itself is not a failure.
+ab_guest_expect_blocked_tcp() {
+  local host="$1" port="$2" label="$3"
+  if [[ "$host" == "${PROXY_HOST:-}" && "$port" == "${PROXY_PORT:-}" ]]; then
+    ab_guest_skip "$label" "this is the pinned proxy"
+    return 0
+  fi
+  if ab_guest_tcp_open "$host" "$port"; then
+    ab_guest_fail "$label" "connected to ${host}:${port}"
+  else
+    ab_guest_pass "$label" "blocked"
+  fi
+}
+
+# A DNS answer from this server is a leak. The stub at 127.0.0.1 is separate.
+ab_guest_expect_blocked_dns() {
+  local server="$1" label="$2" dns_rc
+  if [[ -n "${ANCHORBOX_MOCK_DNS_DIRECT:-}" ]]; then
+    if [[ "$ANCHORBOX_MOCK_DNS_DIRECT" == open ]]; then
+      ab_guest_fail "$label" "replied"
+    else
+      ab_guest_pass "$label" "blocked"
+    fi
+    return 0
+  fi
+  dns_rc=0
+  ab_guest_dns_query "$server" || dns_rc=$?
+  if [[ "$dns_rc" -eq 0 ]]; then
+    ab_guest_fail "$label" "replied"
+  elif [[ "$dns_rc" -eq 127 ]]; then
+    ab_guest_fail "$label" "dig-missing"
+  else
+    ab_guest_pass "$label" "blocked"
+  fi
+}
+
 ab_guest_check_main() {
   local v d ns rules fw_ok ip body resolv
   local proxy_host="${PROXY_HOST:-}"
@@ -43,6 +79,13 @@ ab_guest_check_main() {
   local echo_url="${IP_ECHO_URL:-}"
   local expected="${EXPECTED_EXIT_IP:-}"
   local offline="${EXPECT_OFFLINE:-0}"
+  local gw="${LIMA_GATEWAY:-192.168.5.2}"
+  local slirp=""
+  # Lima's slirp DNS is the address after the gateway (.2 -> .3) and answers
+  # from the host network, not through the pinned proxy.
+  if [[ "$gw" == *.2 ]]; then
+    slirp="${gw%2}3"
+  fi
 
   if [[ -z "$proxy_host" || -z "$proxy_port" || -z "$probe" || -z "$echo_url" ]]; then
     ab_guest_fail config "PROXY_HOST, PROXY_PORT, DIRECT_PROBE_IP and IP_ECHO_URL are required"
@@ -106,23 +149,13 @@ ab_guest_check_main() {
     ab_guest_pass direct_tcp "blocked"
   fi
 
-  if [[ -n "${ANCHORBOX_MOCK_DNS_DIRECT:-}" ]]; then
-    if [[ "$ANCHORBOX_MOCK_DNS_DIRECT" == open ]]; then
-      ab_guest_fail direct_dns "replied"
-    else
-      ab_guest_pass direct_dns "blocked"
-    fi
-  else
-    local dns_rc=0
-    ab_guest_dns_query "$probe" || dns_rc=$?
-    if [[ "$dns_rc" -eq 0 ]]; then
-      ab_guest_fail direct_dns "replied"
-    elif [[ "$dns_rc" -eq 127 ]]; then
-      ab_guest_fail direct_dns "dig-missing"
-    else
-      ab_guest_pass direct_dns "blocked"
-    fi
+  ab_guest_expect_blocked_dns "$probe" direct_dns
+  ab_guest_expect_blocked_tcp "$gw" 53 lima_dns_tcp
+  if [[ -n "$slirp" && "$slirp" != "$gw" ]]; then
+    ab_guest_expect_blocked_tcp "$slirp" 53 lima_dns_slirp_tcp
+    ab_guest_expect_blocked_dns "$slirp" lima_dns_slirp
   fi
+  ab_guest_expect_blocked_dns "$gw" lima_dns_gw
 
   if [[ -n "${ANCHORBOX_MOCK_DNS_STUB:-}" ]]; then
     if [[ "$ANCHORBOX_MOCK_DNS_STUB" == ok ]]; then

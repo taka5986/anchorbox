@@ -26,29 +26,53 @@ ab_summarize_checks() {
   return "$fail"
 }
 
+# Match a line prefix without a pipe. The CLI runs under pipefail, and grep -q
+# closes the pipe early enough to turn a real match into SIGPIPE.
+ab_check_line_prefix() {
+  local text="$1" prefix="$2" line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      "$prefix"*) return 0 ;;
+    esac
+  done <<<"$text"
+  return 1
+}
+
+ab_check_has_leak() {
+  local text="$1" line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      "FAIL direct_tcp"* | "FAIL direct_dns"* | "FAIL lima_dns"* | "FAIL ipv6_"* | "FAIL firewall"*)
+        return 0
+        ;;
+    esac
+  done <<<"$text"
+  return 1
+}
+
 # Print one conclusion from a check transcript. Exit 0 when the posture is understood.
 ab_check_conclusion() {
   local text="$1"
-  if printf '%s\n' "$text" | grep -E -q '^FAIL (direct_tcp|direct_dns|ipv6_disabled|ipv6_connect|ipv6_addr|firewall)'; then
+  if ab_check_has_leak "$text"; then
     printf 'RESULT leak: the guest can still reach something other than the pinned proxy, or IPv6 is up\n'
     return 1
   fi
-  if printf '%s\n' "$text" | grep -q 'FAIL exit_ip got=.*expected-offline'; then
+  if ab_check_line_prefix "$text" "FAIL exit_ip got=" && [[ "$text" == *"expected-offline"* ]]; then
     printf 'RESULT not-offline: the exit still answered\n'
     return 1
   fi
-  if printf '%s\n' "$text" | grep -q '^PASS exit_ip offline' &&
-    printf '%s\n' "$text" | grep -q '^PASS direct_tcp'; then
+  if ab_check_line_prefix "$text" "PASS exit_ip offline" &&
+    ab_check_line_prefix "$text" "PASS direct_tcp"; then
     printf 'RESULT fail-closed: direct egress is blocked and the pinned exit did not answer\n'
     return 0
   fi
-  if printf '%s\n' "$text" | grep -q '^PASS exit_ip got=' &&
-    printf '%s\n' "$text" | grep -q '^PASS direct_tcp'; then
+  if ab_check_line_prefix "$text" "PASS exit_ip got=" &&
+    ab_check_line_prefix "$text" "PASS direct_tcp"; then
     printf 'RESULT pinned: exit check succeeded and direct egress is blocked\n'
     return 0
   fi
-  if printf '%s\n' "$text" | grep -q '^FAIL exit_ip' &&
-    printf '%s\n' "$text" | grep -q '^PASS direct_tcp'; then
+  if ab_check_line_prefix "$text" "FAIL exit_ip" &&
+    ab_check_line_prefix "$text" "PASS direct_tcp"; then
     printf 'RESULT fail-closed: direct egress is blocked and the pinned exit did not answer\n'
     return 0
   fi
@@ -102,6 +126,7 @@ ab_cmd_check() {
     "DIRECT_PROBE_IP=$(ab_cfg DIRECT_PROBE_IP)" \
     "IP_ECHO_URL=$(ab_cfg IP_ECHO_URL)" \
     "EXPECTED_EXIT_IP=$(ab_cfg EXPECTED_EXIT_IP)" \
+    "LIMA_GATEWAY=$(ab_cfg LIMA_GATEWAY)" \
     "EXPECT_OFFLINE=$offline" \
     /usr/local/lib/anchorbox/check.sh) || guest_rc=$?
   if [[ "$guest_rc" -ne 0 && -z "$guest" ]]; then

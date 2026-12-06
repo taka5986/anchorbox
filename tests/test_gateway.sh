@@ -34,6 +34,7 @@ with open(sys.argv[1], "rb") as fh:
 assert data["Label"] == "dev.anchorbox.gateway.default"
 assert data["KeepAlive"] is True
 assert data["RunAtLoad"] is True
+assert data["ThrottleInterval"] == 5
 assert data["ProgramArguments"][0].endswith("/bin/mihomo")
 assert "-f" in data["ProgramArguments"]
 PY
@@ -50,6 +51,11 @@ logs=$("$CLI" gateway logs default)
 assert_contains "$logs" "gateway line"
 
 "$CLI" gateway status default >/dev/null
+err=$("$CLI" gateway install nomb --bin 2>&1 >/dev/null || true)
+assert_contains "$err" "--bin needs a path"
+rm -f "$dest/bin/mihomo"
+err=$("$CLI" gateway start default 2>&1 >/dev/null || true)
+assert_contains "$err" "gateway binary missing"
 "$CLI" gateway uninstall default --yes >/dev/null
 test ! -d "$dest"
 

@@ -32,6 +32,20 @@ ANCHORBOX_FAKE_LIMA_INSTANCES=anchorbox-dev "$CLI" destroy dev --yes >/dev/null
 assert_contains "$(cat "$ANCHORBOX_FAKE_LIMA_LOG")" "delete --force anchorbox-dev"
 assert_not_contains "$(tail -n 5 "$ANCHORBOX_FAKE_LIMA_LOG")" "disk delete"
 
+# A second create reuses the data disk and refuses a duplicate instance.
+: >"$ANCHORBOX_FAKE_LIMA_LOG"
+ANCHORBOX_FAKE_LIMA_DISKS="anchorbox-dev-data" "$CLI" create dev >/dev/null
+disklog=$(cat "$ANCHORBOX_FAKE_LIMA_LOG")
+assert_not_contains "$disklog" "disk create"
+assert_contains "$disklog" "create --name=anchorbox-dev"
+err=$(ANCHORBOX_FAKE_LIMA_INSTANCES=anchorbox-dev "$CLI" create dev 2>&1 >/dev/null || true)
+assert_contains "$err" "instance anchorbox-dev already exists"
+
+# Destroy of a missing instance keeps the data disk and does not fail.
+: >"$ANCHORBOX_FAKE_LIMA_LOG"
+"$CLI" destroy dev --yes >/dev/null
+assert_not_contains "$(cat "$ANCHORBOX_FAKE_LIMA_LOG")" "delete --force"
+
 # This environment is not a Mac. doctor fails closed on the OS check.
 assert_fail "$CLI" doctor
 env ANCHORBOX_UNAME=Darwin ANCHORBOX_UNAME_M=arm64 "$CLI" doctor >/dev/null
