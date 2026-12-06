@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# anchorbox — isolated Lima VMs with fail-closed, IPv4-only egress.
+# Requires bash. macOS /bin/bash is 3.2; do not use newer bash-only syntax.
+
+set -euo pipefail
+
+ab_resolve_root() {
+  local src dir
+  src=${BASH_SOURCE[0]}
+  while [[ -L "$src" ]]; do
+    dir=$(cd -P "$(dirname "$src")" && pwd)
+    src=$(readlink "$src")
+    [[ "$src" == /* ]] || src="$dir/$src"
+  done
+  dir=$(cd -P "$(dirname "$src")" && pwd)
+  cd "$dir/.." && pwd
+}
+
+AB_ROOT="$(ab_resolve_root)"
+
+# shellcheck source=../lib/anchorbox/common.sh
+source "$AB_ROOT/lib/anchorbox/common.sh"
+# shellcheck source=../lib/anchorbox/config.sh
+source "$AB_ROOT/lib/anchorbox/config.sh"
+# shellcheck source=../lib/anchorbox/render.sh
+source "$AB_ROOT/lib/anchorbox/render.sh"
+# shellcheck source=../lib/anchorbox/lima.sh
+source "$AB_ROOT/lib/anchorbox/lima.sh"
+# shellcheck source=../lib/anchorbox/gateway.sh
+source "$AB_ROOT/lib/anchorbox/gateway.sh"
+# shellcheck source=../lib/anchorbox/check.sh
+source "$AB_ROOT/lib/anchorbox/check.sh"
+
+ab_usage() {
+  cat <<'EOF'
+anchorbox — isolated Lima dev VMs with one pinned proxy exit.
+
+Usage:
+  anchorbox <command> [arguments]
+
+Profiles (each profile is one VM pinned to one exit):
+  init <profile> [--force]     Write a profile under the config directory
+  profiles                     List profiles
+  show <profile>               Print the resolved settings
+  render <profile> [mode]      Write Lima YAML and guest files, or print one
+                               mode: --yaml --nft --iptables --egress
+
+Virtual machines (macOS, Apple Silicon, Lima 2.3+):
+  create <profile>             Create the data disk and start the VM
+  start <profile>              Start an existing VM
+  stop <profile>               Stop a VM
+  status [profile]             Show profile settings and limactl status
+  enter <profile> [--isolated] [-- command]
+                               Login shell inside the VM. --isolated uses
+                               ISOLATED_USER (no sudo). Extra arguments run
+                               as that user instead of opening a shell.
+  apply <profile>              Push updated guest files and re-provision
+  destroy <profile> --yes [--delete-disk]
+                               Delete the VM. The data disk is kept unless
+                               --delete-disk is given.
+  check <profile> [--expect-offline]
+                               Verify the exit IP, IPv6, DNS and direct egress.
+                               --expect-offline is the outage test: stop the
+                               gateway first; direct access must stay blocked.
+
+Host proxy gateway (launchd on macOS):
+  gateway install <name> --bin <file> --config <file> [--args ...]
+  gateway uninstall <name> --yes
+  gateway start|stop|restart|status|logs [name]
+
+Other:
+  doctor                       Check the host for Lima, architecture, paths
+  version                      Print the version
+  help                         Show this text
+
+Environment:
+  ANCHORBOX_CONFIG_DIR   default ~/.config/anchorbox
+  ANCHORBOX_DATA_DIR     default ~/.local/share/anchorbox
+                         (gateway binaries are copied here; launchd often
+                         cannot start a binary that lives on an external disk)
+  ANCHORBOX_STATE_DIR    default ~/.local/state/anchorbox
+  LIMA_HOME              default location of the VM, overridable per profile
+  AB_DRY_RUN=1           print limactl actions without running them
+
+A profile selects the proxy the guest is allowed to use. Proxy credentials
+belong only in the gateway config on this machine, never in the profile and
+never in git.
+EOF
+}
+
+ab_main() {
+  local cmd="${1:-help}"
+  shift || true
+  while [[ "$cmd" == --* || "$cmd" == -h || "$cmd" == -V ]]; do
+    case "$cmd" in
+      --dry-run)
+        export AB_DRY_RUN=1
+        cmd="${1:-help}"
+        shift || true
+        ;;
+      --version | -V)
+        cmd=version
+        ;;
+      --help | -h)
+        cmd=help
+        ;;
+      *) ab_die "unknown flag $cmd" ;;
+    esac
+  done
+  case "$cmd" in
+    help | -h | --help) ab_usage ;;
+    version | --version) printf 'anchorbox %s\n' "$AB_VERSION" ;;
+    init) ab_cmd_init "$@" ;;
+    profiles | list) ab_cmd_profiles ;;
+    show) ab_cmd_show "$@" ;;
+    render) ab_cmd_render "$@" ;;
+    create) [[ $# -ge 1 ]] || ab_die "usage: anchorbox create <profile>"; ab_cmd_create "$1" ;;
+    start) [[ $# -ge 1 ]] || ab_die "usage: anchorbox start <profile>"; ab_cmd_start "$1" ;;
+    stop) [[ $# -ge 1 ]] || ab_die "usage: anchorbox stop <profile>"; ab_cmd_stop "$1" ;;
+    status) ab_cmd_status "${1:-}" ;;
+    enter) ab_cmd_enter "$@" ;;
+    apply) [[ $# -ge 1 ]] || ab_die "usage: anchorbox apply <profile>"; ab_cmd_apply "$1" ;;
+    destroy) ab_cmd_destroy "$@" ;;
+    check) ab_cmd_check "$@" ;;
+    gateway) ab_cmd_gateway "$@" ;;
+    doctor) ab_cmd_doctor ;;
+    *)
+      ab_err "unknown command '$cmd'"
+      ab_usage >&2
+      exit 1
+      ;;
+  esac
+}
+
+ab_main "$@"

@@ -1,0 +1,36 @@
+# Example mihomo (Clash-compatible) gateway. Placeholders only.
+# Copy to a private path, edit it, then:
+#   anchorbox gateway install default --bin /path/to/mihomo --config /path/to/this.yaml
+# The install copies the file onto the internal disk. Do not commit the copy.
+
+mixed-port: 18080
+bind-address: 127.0.0.1
+allow-lan: false
+mode: rule
+log-level: info
+ipv6: false
+
+dns:
+  enable: true
+  listen: 127.0.0.1:1053
+  ipv6: false
+  enhanced-mode: fake-ip
+  nameserver:
+    - 1.1.1.1
+
+proxies:
+  - name: exit
+    type: http
+    server: 203.0.113.10
+    port: 8080
+    username: USERNAME
+    password: PASSWORD
+
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies:
+      - exit
+
+rules:
+  - MATCH,PROXY

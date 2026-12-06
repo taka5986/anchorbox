@@ -1,0 +1,26 @@
+{
+  "log": {
+    "level": "info"
+  },
+  "inbounds": [
+    {
+      "type": "mixed",
+      "tag": "mixed-in",
+      "listen": "127.0.0.1",
+      "listen_port": 18080
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "http",
+      "tag": "exit",
+      "server": "203.0.113.10",
+      "server_port": 8080,
+      "username": "USERNAME",
+      "password": "PASSWORD"
+    }
+  ],
+  "route": {
+    "final": "exit"
+  }
+}

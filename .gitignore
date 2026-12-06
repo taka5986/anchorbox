@@ -1,0 +1,13 @@
+# Profiles live in the user's config directory. A copied profile can name
+# disks, paths, and an expected exit address, so keep it out of git.
+*.env
+!*.env.example
+
+# Gateway configs copied onto a machine contain proxy credentials.
+.anchorbox/
+*.log
+
+.DS_Store
+__pycache__/
+*.pyc
+tests/tmp/

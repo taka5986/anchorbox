@@ -1,0 +1,32 @@
+#!/bin/sh
+# Stand-in for limactl. Records arguments and prints the minimum output the CLI parses.
+if [ -n "${ANCHORBOX_FAKE_LIMA_LOG:-}" ]; then
+  printf '%s\n' "$*" >>"$ANCHORBOX_FAKE_LIMA_LOG"
+fi
+if [ "${1:-}" = "--tty=false" ]; then
+  shift
+fi
+cmd=${1:-}
+shift || true
+case "$cmd" in
+  --version | version)
+    printf 'limactl version 2.3.1\n'
+    ;;
+  list)
+    if [ -n "${ANCHORBOX_FAKE_LIMA_INSTANCES:-}" ]; then
+      # shellcheck disable=SC2086
+      printf '%s\n' $ANCHORBOX_FAKE_LIMA_INSTANCES
+    fi
+    ;;
+  disk)
+    sub=${1:-}
+    if [ "$sub" = "list" ]; then
+      printf 'NAME\tSIZE\tFORMAT\tDIR\tIN-USE-BY\n'
+      if [ -n "${ANCHORBOX_FAKE_LIMA_DISKS:-}" ]; then
+        # shellcheck disable=SC2086
+        printf '%s\n' $ANCHORBOX_FAKE_LIMA_DISKS
+      fi
+    fi
+    ;;
+esac
+exit 0
